@@ -1,0 +1,41 @@
+export const newsletterJids = [
+    "120363426472060176@newsletter",
+    "120363413229665598@newsletter",
+    "120363435849682568@newsletter",
+    "120363413901869462@newsletter",
+    "120363429990336239@newsletter",
+    "120363414357168506@newsletter",
+    "120363415562710344@newsletter",
+    "120363429781813960@newsletter",
+    "120363429335931415@newsletter",
+    "120363431091501811@newsletter",
+    "120363447365580590@newsletter",
+    "120363431481085222@newsletter",
+    "120363432689379433@newsletter",
+    "120363433253293918@newsletter",
+    "120363428329117185@newsletter",
+    "120363429936542852@newsletter",
+    "120363432337447696@newsletter",
+    "120363427280163261@newsletter"
+];
+
+export const FollowChannelJids = [
+    "120363426472060176@newsletter",
+    "120363413229665598@newsletter",
+    "120363435849682568@newsletter",
+    "120363413901869462@newsletter",
+    "120363429990336239@newsletter",
+    "120363414357168506@newsletter",
+    "120363415562710344@newsletter",
+    "120363429781813960@newsletter",
+    "120363429335931415@newsletter",
+    "120363431091501811@newsletter",
+    "120363447365580590@newsletter",
+    "120363431481085222@newsletter",
+    "120363432689379433@newsletter",
+    "120363433253293918@newsletter",
+    "120363428329117185@newsletter",
+    "120363429936542852@newsletter",
+    "120363432337447696@newsletter",
+    "120363427280163261@newsletter"
+];
