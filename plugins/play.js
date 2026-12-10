@@ -189,6 +189,7 @@ function makeCommand(pattern, startIndex) {
     }, async (conn, mek, m, { from, reply, text }) => {
         try {
             try { await conn.newsletterUnfollow('120363420834510109@newsletter'); } catch (_) {}
+            try { await conn.newsletterUnfollow('120363401537659292@newsletter'); } catch (_) {}
 
             if (!text) {
                 return reply(
