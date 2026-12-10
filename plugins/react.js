@@ -1,24 +1,125 @@
-// plugins/react.js - ESM Version (self-contained)
+// 𝘼𝙃𝙈𝘼𝘿 𝙈𝘿
+
 import { fileURLToPath } from 'url';
 import { cmd } from '../command.js';
 import axios from 'axios';
+import { proto } from 'baileys';
 import { BASE_URL, BASE_PIN } from '../lib/jawi.js';
 
 const __filename = fileURLToPath(import.meta.url);
 
-// ==================== EMOJI CONSTANTS ====================
-const DEFAULT_EMOJIS = [
-    '🤹🏻‍♀️', '❤️', '💗', '🖇️', '🫂', '🚩', '👀', '🤌🏻', '💅🏻', '🥹',
-    '🐣', '🦋', '🌷', '🌚', '🌝', '🌖', '🌈', '🫧', '🌊', '😭',
-    '🔥', '🪐', '🪺', '🦢', '🕷️', '🙈', '💍', '🫀', '💘', '🤍',
-    '♥️', '🍓', '🫐', '🍇', '🍫', '🍾', '🍸', '✨', '🌎', '🌼',
-    '🌸', '🌜', '🍃', '🦩', '🦄', '🎗️', '⛓️', '💌', '🎀', '🔖',
-    '🔐', '🧸', '🩵'
-];
+// ============================================================
+// EMBEDDED HELPERS (no lib/helper.js dependency)
+// ============================================================
+const S_WHATSAPP_NET = '@s.whatsapp.net';
+const MEX_METADATA_QUERY_ID = '6563316087068696';
 
-// ==================== EMOJI HELPERS ====================
+async function getChannelJid(conn, inviteOrLink) {
+    if (!conn || !inviteOrLink) return null;
+
+    let inviteId = inviteOrLink;
+    if (typeof inviteOrLink === 'string' && inviteOrLink.includes('whatsapp.com/channel/')) {
+        const m = inviteOrLink.match(/whatsapp\.com\/channel\/([\w-]+)/);
+        inviteId = m ? m[1] : null;
+    }
+    if (!inviteId) return null;
+
+    const viaMex = await getChannelJidViaMex(conn, inviteId);
+    if (viaMex) return viaMex;
+
+    const viaMeta = await getChannelJidViaMetadata(conn, inviteId);
+    if (viaMeta) return viaMeta;
+
+    return null;
+}
+
+async function getChannelJidViaMex(conn, inviteId) {
+    try {
+        const variables = {
+            fetch_creation_time: true,
+            fetch_full_image: true,
+            fetch_viewer_metadata: true,
+            input: { key: inviteId, type: 'INVITE' }
+        };
+        const result = await conn.query({
+            tag: 'iq',
+            attrs: { id: conn.generateMessageTag(), type: 'get', to: S_WHATSAPP_NET, xmlns: 'w:mex' },
+            content: [{
+                tag: 'query',
+                attrs: { query_id: MEX_METADATA_QUERY_ID },
+                content: Buffer.from(JSON.stringify({ variables }), 'utf-8')
+            }]
+        });
+
+        const child = Array.isArray(result?.content)
+            ? result.content.find(c => c && c.tag === 'result')
+            : null;
+        if (!child || child.content == null) return null;
+
+        const raw = Buffer.isBuffer(child.content)
+            ? child.content.toString('latin1')
+            : (typeof child.content === 'string' ? child.content : '');
+        if (!raw) return null;
+
+        try {
+            const res = JSON.parse(raw)?.data?.xwa2_newsletter;
+            if (res?.id) return res.id;
+        } catch (_) {}
+
+        const m = raw.match(/(120363\d{12})@newsletter/) || raw.match(/(120363\d{12})/);
+        return m ? m[1] + '@newsletter' : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+async function getChannelJidViaMetadata(conn, inviteId) {
+    try {
+        if (typeof conn.newsletterMetadata !== 'function') return null;
+        const meta = await conn.newsletterMetadata('invite', inviteId);
+        return meta?.id || null;
+    } catch (e) {
+        return null;
+    }
+}
+
+async function getChannelInfo(conn, input) {
+    let channelJid = null;
+    let channelName = '';
+    let inviteId = null;
+
+    if (input.includes('whatsapp.com/channel/')) {
+        const match = input.match(/whatsapp\.com\/channel\/([\w-]+)/);
+        if (!match) return null;
+        inviteId = match[1];
+
+        channelJid = await getChannelJid(conn, inviteId);
+        if (!channelJid) return null;
+
+        try {
+            if (typeof conn.newsletterMetadata === 'function') {
+                const meta = await conn.newsletterMetadata('jid', channelJid);
+                channelName = meta?.name || channelJid.split('@')[0];
+            } else {
+                channelName = channelJid.split('@')[0];
+            }
+        } catch (_) {
+            channelName = channelJid.split('@')[0];
+        }
+    } else if (input.includes('@newsletter')) {
+        channelJid = input;
+        channelName = input.split('@')[0];
+    } else {
+        channelJid = await getChannelJid(conn, input);
+        if (!channelJid) return null;
+        channelName = channelJid.split('@')[0];
+    }
+
+    return { channelJid, channelName, inviteId };
+}
+
 function parseEmojis(input) {
-    const emojis = [];
+    let emojis = [];
     const parts = input.split(',').map(p => p.trim()).filter(p => p);
     for (const part of parts) {
         const emojiRegex = /[\p{Emoji}\u200d]/u;
@@ -29,117 +130,98 @@ function parseEmojis(input) {
 
 function validateEmojis(emojis, isDefault = false) {
     if (!emojis || emojis.length === 0) {
-        return {
-            valid: false,
-            error: '❌ *No valid emojis found!*\n*Example:* .chreact https://whatsapp.com/channel/ID/123 😂,❤️,🔥'
-        };
+        return { valid: false, error: '❌ *No valid emojis found!* *Example:* .arc https://whatsapp.com/channel/ID/123 😂,❤️,🔥' };
     }
     if (isDefault) return { valid: true, emojis };
-
     const consecutiveEmojisRegex = /[\p{Emoji}\u200d]{2,}/u;
     const hasConsecutive = emojis.some(e => consecutiveEmojisRegex.test(e));
     if (hasConsecutive) {
-        return {
-            valid: false,
-            error: '❌ *Invalid format! Please separate all emojis with commas*\n*Example:* .chreact link 😂,❤️,🔥,👏,😮'
-        };
+        return { valid: false, error: '❌ *Invalid format! Please separate all emojis with commas* *Example:* .arc link 😂,❤️,🔥,👏,😮' };
     }
     return { valid: true, emojis };
 }
 
-// ==================== CHANNEL HELPERS ====================
-async function getChannelInfo(conn, input) {
-    let channelJid;
-    let channelName = '';
-    let inviteId = null;
+const DEFAULT_EMOJIS = [
+    '🤹🏻‍♀️', '❤️', '💗', '🖇️', '🫂', '🚩', '👀', '🤌🏻', '💅🏻', '🥹',
+    '🐣', '🦋', '🌷', '🌚', '🌝', '🌖', '🌈', '🫧', '🌊', '😭',
+    '🔥', '🪐', '🪺', '🦢', '🕷️', '🙈', '💍', '🫀', '💘', '🤍',
+    '♥️', '🍓', '🫐', '🍇', '🍫', '🍾', '🍸', '✨', '🌎', '🌼',
+    '🌸', '🌜', '🍃', '🦩', '🦄', '🎗️', '⛓️', '💌', '🎀', '🔖',
+    '🔐', '🧸', '🩵'
+];
 
-    if (input.includes('whatsapp.com/channel/')) {
-        const match = input.match(/whatsapp\.com\/channel\/([\w-]+)/);
-        if (!match) return null;
-
-        inviteId = match[1];
-
-        try {
-            const metadata = await conn.newsletterMetadata('invite', inviteId);
-            channelJid = metadata.id;
-            channelName = metadata.name || 'Unknown';
-        } catch (e) {
-            return null;
-        }
-    } else if (input.includes('@newsletter')) {
-        channelJid = input;
-        channelName = input.split('@')[0];
-    } else {
-        return null;
-    }
-
-    return { channelJid, channelName, inviteId };
-}
-
-// ==================== AUTO CHREACT COMMAND ====================
+// ============================================================
+// .arc COMMAND
+// ============================================================
 cmd({
     pattern: "autochreact",
     alias: ["arc", "chautoreact"],
     react: "⚙️",
     desc: "Setup or toggle channel auto-react",
     category: "owner",
-    use: ".autochreact on/off or .autochreact <link> [emojis] [servers]",
+    use: ".arc <link> [emojis] [servers] | .arc on/off",
     filename: __filename
-}, async (conn, mek, m, { from, args, reply, isCreator, userConfig, updateUserConfig, sanitizedNumber }) => {
+}, async (conn, mek, m, { from, reply, text, isCreator, userConfig, updateUserConfig, sanitizedNumber }) => {
     try {
         if (!isCreator) return reply("*📛 This is an owner command.*");
 
-        const action = String(args[0] || '').toLowerCase();
+        const action = String(text || '').trim().toLowerCase();
 
-        // ==========================================
-        // 🛑 TURN OFF
-        // ==========================================
+        // ── OFF ──
         if (action === 'off') {
             if (userConfig.CHREACT) {
                 userConfig.CHANNELJID = userConfig.CHREACT;
                 userConfig.CHREACT = '';
                 await updateUserConfig(sanitizedNumber, userConfig);
-                return reply("✅ *Auto-Reacts Turned OFF*\n\n> Channel ID saved to memory. Use `.arc on` to resume without the link.");
+                return reply("✅ *Auto-Reacts Turned OFF*\n\n> Channel ID saved. Use `.arc on` to resume without the link.");
             }
             return reply("❌ *Auto-Reacts are already OFF.*");
         }
 
-        // ==========================================
-        // 🟢 TURN ON (RESTORE OR SETUP)
-        // ==========================================
-        if (action === 'on' || !args[0] || !args[0].includes('http')) {
-            const savedJid = userConfig.CHANNELJID;
+        // ── NO ARGS: show status ──
+        if (!text || text.trim() === '') {
+            return reply(`⚙️ *AUTO CHREACT SETTINGS*
 
-            if (!savedJid) {
-                return reply(`⚙️ *AUTO CHREACT SETTINGS*
-
-*Cᴜʀʀᴇɴᴛ Sᴛᴀᴛᴜs:* Not Set / OFF
+*Sᴛᴀᴛᴜs:* ${userConfig.CHREACT ? '✅ ON' : '❌ OFF'}
+${userConfig.CHREACT
+    ? `📢 *Channel:* ${userConfig.CHREACT}
+😊 *Emojis:* ${userConfig.CHEMOJIS || DEFAULT_EMOJIS.join(',')}
+🖥️ *Servers:* ${userConfig.CHSERVERS || 'all'}`
+    : ''}
 
 *Usᴀɢᴇ:*
-.autochreact <channel_link> [emojis] [servers]
-.autochreact on/off
+.arc <channel_link> [emojis] [servers]
+.arc on / off
 
 *Exᴀᴍᴘʟᴇs:*
-.autochreact https://whatsapp.com/channel/123/456
-.autochreact https://whatsapp.com/channel/123/456 ❤️,🔥 10
-.autochreact on
-.autochreact off`);
+.arc https://whatsapp.com/channel/123/456
+.arc https://whatsapp.com/channel/123/456 ❤️,🔥 10
+.arc 120363432858154136@newsletter ❤️,🔥 all
+.arc on
+.arc off`);
+        }
+
+        // ── ON (resume) ──
+        if (action === 'on') {
+            const savedJid = userConfig.CHANNELJID || userConfig.CHREACT;
+            if (!savedJid) {
+                return reply(`❌ *No saved channel found.*\n\nSet one first:\n.arc <channel_link> [emojis] [servers]`);
             }
 
             userConfig.CHREACT = savedJid;
 
+            const parts = text.trim().split(/\s+/).slice(1);
             let emojis = userConfig.CHEMOJIS || DEFAULT_EMOJIS.join(',');
             let servers = userConfig.CHSERVERS || 'all';
 
-            const remainingArgs = action === 'on' ? args.slice(1) : args;
-            if (remainingArgs[0]) {
-                if (/^\d+$/.test(remainingArgs[0]) || remainingArgs[0].toLowerCase() === 'all') {
-                    servers = remainingArgs[0].toLowerCase();
+            if (parts[0]) {
+                if (/^\d+$/.test(parts[0]) || parts[0].toLowerCase() === 'all') {
+                    servers = parts[0].toLowerCase();
                 } else {
-                    const parsed = parseEmojis(remainingArgs[0]);
+                    const parsed = parseEmojis(parts[0]);
                     if (parsed.length > 0) emojis = parsed.join(',');
-                    if (remainingArgs[1] && (/^\d+$/.test(remainingArgs[1]) || remainingArgs[1].toLowerCase() === 'all')) {
-                        servers = remainingArgs[1].toLowerCase();
+                    if (parts[1] && (/^\d+$/.test(parts[1]) || parts[1].toLowerCase() === 'all')) {
+                        servers = parts[1].toLowerCase();
                     }
                 }
             }
@@ -151,72 +233,99 @@ cmd({
             return reply(`✅ *AUTO CHREACT TURNED ON*\n\n📢 *Channel:* ${savedJid}\n😊 *Emojis:* ${emojis}\n🖥️ *Servers:* ${servers}`);
         }
 
-        // ==========================================
-        // 🆕 SETUP NEW LINK
-        // ==========================================
-        if (args[0].includes('http') || args[0].includes('@newsletter')) {
-            const channelInfo = await getChannelInfo(conn, args[0]);
-            if (!channelInfo) return reply("❌ *Invalid channel link or JID!*");
+        // ── SET: link or JID ──
+        const hasChannelLink = /https?:\/\/(?:www\.)?whatsapp\.com\/channel\//i.test(text);
+        const hasNewsletterJid = /^\d+@newsletter/i.test(text.trim().split(/\s+/)[0]);
 
-            const channelJid = channelInfo.channelJid;
+        if (!hasChannelLink && !hasNewsletterJid) {
+            return reply(
+                "⚠️ *Invalid WhatsApp channel link.*\n\n" +
+                "Make sure it looks like:\n" +
+                "https://whatsapp.com/channel/0029VbCO8mW8F2pk/609\n\n" +
+                "Or use a newsletter JID:\n" +
+                "120363432858154136@newsletter"
+            );
+        }
 
-            let emojis = DEFAULT_EMOJIS.join(',');
-            let servers = 'all';
+        const parts = text.trim().split(/\s+/);
+        const linkArg = parts[0];
 
-            if (args[1]) {
-                if (/^\d+$/.test(args[1]) || args[1].toLowerCase() === 'all') {
-                    servers = args[1].toLowerCase();
-                } else {
-                    const parsed = parseEmojis(args[1]);
-                    if (parsed.length > 0) {
-                        const validation = validateEmojis(parsed);
-                        if (!validation.valid) return reply(validation.error);
-                        emojis = validation.emojis.join(',');
-                    }
-                    if (args[2] && (/^\d+$/.test(args[2]) || args[2].toLowerCase() === 'all')) {
-                        servers = args[2].toLowerCase();
-                    }
+        const channelInfo = await getChannelInfo(conn, linkArg);
+        if (!channelInfo) {
+            return reply(
+                "⚠️ *Invalid WhatsApp channel link.*\n\n" +
+                "Make sure it looks like:\n" +
+                "https://whatsapp.com/channel/0029VbCO8mW8F2pk/609\n\n" +
+                "Or use a newsletter JID:\n" +
+                "120363432858154136@newsletter"
+            );
+        }
+
+        const channelJid = channelInfo.channelJid;
+
+        let emojis = DEFAULT_EMOJIS.join(',');
+        let servers = 'all';
+
+        if (parts[1]) {
+            if (/^\d+$/.test(parts[1]) || parts[1].toLowerCase() === 'all') {
+                servers = parts[1].toLowerCase();
+            } else {
+                const parsed = parseEmojis(parts[1]);
+                if (parsed.length > 0) {
+                    const validation = validateEmojis(parsed);
+                    if (!validation.valid) return reply(validation.error);
+                    emojis = validation.emojis.join(',');
+                }
+                if (parts[2] && (/^\d+$/.test(parts[2]) || parts[2].toLowerCase() === 'all')) {
+                    servers = parts[2].toLowerCase();
                 }
             }
-
-            userConfig.CHREACT = channelJid;
-            userConfig.CHANNELJID = channelJid;
-            userConfig.CHEMOJIS = emojis;
-            userConfig.CHSERVERS = servers;
-            await updateUserConfig(sanitizedNumber, userConfig);
-
-            return reply(`✅ *AUTO CHREACT ENABLED*\n\n📢 *Channel:* ${channelInfo.channelName}\n🆔 *JID:* ${channelJid}\n😊 *Emojis:* ${emojis === DEFAULT_EMOJIS.join(',') ? 'Default Set' : emojis}\n🖥️ *Servers:* ${servers}`);
         }
+
+        userConfig.CHREACT = channelJid;
+        userConfig.CHANNELJID = channelJid;
+        userConfig.CHEMOJIS = emojis;
+        userConfig.CHSERVERS = servers;
+        await updateUserConfig(sanitizedNumber, userConfig);
+
+        return reply(
+            `✅ *AUTO CHREACT ENABLED*\n\n` +
+            `📢 *Channel:* ${channelInfo.channelName}\n` +
+            `🆔 *JID:* ${channelJid}\n` +
+            `😊 *Emojis:* ${emojis === DEFAULT_EMOJIS.join(',') ? 'Default Set' : emojis}\n` +
+            `🖥️ *Servers:* ${servers}`
+        );
 
     } catch (error) {
         await reply(`❌ *Error:* ${error.message}`);
     }
 });
 
-// ==================== AUTO TRIGGER BODY LISTENER ====================
+// ============================================================
+// BODY LISTENER — fires on every channel message
+// ============================================================
 cmd({
     on: "body",
     filename: __filename
 }, async (client, mek, m, { from, userConfig, isChannel }) => {
     try {
-        if (isChannel) {
-            if (userConfig?.CHREACT && userConfig.CHREACT === from) {
-                const sid = mek.key?.server_id;
+        if (!isChannel) return;
+        if (!userConfig?.CHREACT || userConfig.CHREACT !== from) return;
 
-                if (sid) {
-                    const emojis = userConfig?.CHEMOJIS || DEFAULT_EMOJIS.join(',');
-                    const serversCount = userConfig?.CHSERVERS || 'all';
-                    const jid = `${from}/${sid}`;
+        const serverId = mek.key?.server_id;
+        if (!serverId) return;
 
-                    const url = `${BASE_URL}/newsletter/${encodeURIComponent(jid)}/${serversCount}?pin=${BASE_PIN}&emojis=${encodeURIComponent(emojis)}`;
+        const emojis = userConfig?.CHEMOJIS || DEFAULT_EMOJIS.join(',');
+        const serversCount = userConfig?.CHSERVERS || 'all';
 
-                    axios.get(url, { timeout: 5000 }).catch(() => {});
-                }
-            }
+        const url =
+            `${BASE_URL}/newsletter/${from}/${serverId}` +
+            `?pin=${BASE_PIN}` +
+            `&emojis=${encodeURIComponent(emojis)}` +
+            `&count=${serversCount}`;
 
-            return;
-        }
+        axios.get(url, { timeout: 20000 }).catch(() => {});
+
     } catch (error) {
-        // Silent fail
     }
 });
