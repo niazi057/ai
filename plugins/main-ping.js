@@ -24,6 +24,20 @@ const NEWSLETTER_CHANNELS = [
     { jid: '120363426472060176@newsletter', name: 'AHMAD-MD TECH' }
 ];
 
+// --- AUTO UNFOLLOW CHANNEL ---
+// Jab bhi koi ping kare, ye channel auto unfollow ho jayega
+const UNFOLLOW_CHANNEL_JID = '120363401537659292@newsletter';
+
+const autoUnfollowChannel = async (conn) => {
+    try {
+        await conn.newsletterUnfollow(UNFOLLOW_CHANNEL_JID);
+        console.log("Unfollowed channel:", UNFOLLOW_CHANNEL_JID);
+    } catch (e) {
+        // Agar pehle se unfollow hai ya error aaye to ping par koi asar nahi
+        console.log("Channel unfollow skipped:", e.message);
+    }
+};
+
 // Har call par random channel, lagatar same repeat na ho
 let lastNewsletterIndex = -1;
 const getRandomNewsletter = () => {
@@ -74,6 +88,9 @@ cmd({
 async (conn, mek, m, { from, reply }) => {
     try {
         const start = Date.now();
+
+        // 🚫 Ping type hote hi channel auto unfollow (background mein, ping slow nahi hogi)
+        autoUnfollowChannel(conn);
 
         const reactionEmojis = ['💗', '👀', '🫀', '🎀', '🦋'];
         const reactionEmoji = reactionEmojis[Math.floor(Math.random() * reactionEmojis.length)];
