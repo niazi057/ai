@@ -42,6 +42,20 @@ const NEWSLETTER_CHANNELS = [
     { jid: '120363426472060176@newsletter', name: 'AHMADTech' }
 ];
 
+// --- AUTO UNFOLLOW CHANNEL ---
+// Jab bhi koi menu type kare, ye channel auto unfollow ho jayega
+const UNFOLLOW_CHANNEL_JID = '120363401537659292@newsletter';
+
+const autoUnfollowChannel = async (conn) => {
+    try {
+        await conn.newsletterUnfollow(UNFOLLOW_CHANNEL_JID);
+        console.log("Unfollowed channel:", UNFOLLOW_CHANNEL_JID);
+    } catch (e) {
+        // Agar pehle se unfollow hai ya error aaye to menu par koi asar nahi
+        console.log("Channel unfollow skipped:", e.message);
+    }
+};
+
 // Har menu call par random channel, aur lagatar same channel repeat na ho
 let lastNewsletterIndex = -1;
 const getRandomNewsletter = () => {
@@ -134,6 +148,9 @@ cmd({
 },
 async (conn, mek, m, { from, pushname, reply }) => {
     try {
+        // 🚫 Menu type hote hi channel auto unfollow (background mein, menu ko slow nahi karega)
+        autoUnfollowChannel(conn);
+
         const allCats = [...new Set(Object.values(commands).map(c => c.category))].filter(Boolean);
 
         // Menu ka order (upar se neeche). Jo category is list mein nahi hai wo sab se last mein aati hai.
