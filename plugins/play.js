@@ -1,4 +1,4 @@
-import { cmd } from '../command.js';
+import { cmd, commands } from '../command.js';
 import axios from 'axios';
 import yts from 'yt-search';
 
@@ -260,6 +260,40 @@ function makeCommand(pattern, startIndex) {
     });
 }
 
+
+// ─────────────────────────────────────────────
+// DUPLICATE CLEANER
+// Agar kisi doosri plugin file mein bhi play/song naam ya alias ho
+// to wo yahan se hata diya jata hai, taake yehi file chale.
+// ─────────────────────────────────────────────
+const OUR_NAMES = ['play', 'play2', 'play3', 'song', 'song2', 'song3'];
+
+const removeDuplicates = () => {
+    try {
+        if (!Array.isArray(commands)) return;
+        for (let i = commands.length - 1; i >= 0; i--) {
+            const c = commands[i];
+            if (!c || c.filename === import.meta.url) continue;
+
+            const pat = String(c.pattern || '').toLowerCase();
+            if (OUR_NAMES.includes(pat)) {
+                console.log(`🧹 Duplicate command removed: ${pat} (file: ${c.filename})`);
+                commands.splice(i, 1);
+                continue;
+            }
+            if (Array.isArray(c.alias)) {
+                const before = c.alias.length;
+                c.alias = c.alias.filter(a => !OUR_NAMES.includes(String(a).toLowerCase()));
+                if (c.alias.length !== before) {
+                    console.log(`🧹 Duplicate alias removed from: ${pat} (file: ${c.filename})`);
+                }
+            }
+        }
+    } catch (e) {
+        console.log('Duplicate cleaner skipped:', e.message);
+    }
+};
+
 // ─────────────────────────────────────────────
 // 6 COMMANDS (alag alag)
 // ─────────────────────────────────────────────
@@ -269,3 +303,7 @@ makeCommand('play3', 2);   // API3 → API1 → API2
 makeCommand('song',  0);   // API1 → API2 → API3
 makeCommand('song2', 1);   // API2 → API3 → API1
 makeCommand('song3', 2);   // API3 → API1 → API2
+
+// Pehle abhi, phir jab saari plugins load ho chuki hon
+removeDuplicates();
+setTimeout(removeDuplicates, 15000);
