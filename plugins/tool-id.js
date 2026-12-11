@@ -1,175 +1,69 @@
-//Ahmad MD
-
-import { cmd } from '../command.js';
+// AHMAD-MD
 import { fileURLToPath } from 'url';
-
+import path from 'path';
+import { cmd } from '../command.js';
 const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
-// lid to pn function for the existing command
-async function lidToPhone(conn, lid) {
+const S_WHATSAPP_NET = '@s.whatsapp.net';
+const MEX_METADATA_QUERY_ID = '6563316087068696'; // Baileys QueryIds.METADATA
+
+// Invite code -> channel JID. Baileys ka newsletterMetadata() crash karta hai
+// kyunke WhatsApp mex ka jawab binary bhejta hai — is liye mex query khud
+// bhej ke jawab se ID nikalte hain (binary mein ID plain text mein hoti hai).
+async function resolveChannelJid(conn, inviteId) {
     try {
-        const pn = await conn.signalRepository.lidMapping.getPNForLID(lid);
-        if (pn) {
-            return cleanPN(pn);
-        }
-        return lid.split("@")[0];
+        const variables = { fetch_creation_time: true, fetch_full_image: true, fetch_viewer_metadata: true, input: { key: inviteId, type: 'INVITE' } };
+        const result = await conn.query({
+            tag: 'iq',
+            attrs: { id: conn.generateMessageTag(), type: 'get', to: S_WHATSAPP_NET, xmlns: 'w:mex' },
+            content: [{ tag: 'query', attrs: { query_id: MEX_METADATA_QUERY_ID }, content: Buffer.from(JSON.stringify({ variables }), 'utf-8') }]
+        });
+        const child = Array.isArray(result?.content) ? result.content.find(c => c && c.tag === 'result') : null;
+        if (!child || child.content == null) return null;
+        const raw = Buffer.isBuffer(child.content) ? child.content.toString('latin1') : (typeof child.content === 'string' ? child.content : '');
+        if (!raw) return null;
+        try {
+            const res = JSON.parse(raw)?.data?.xwa2_newsletter;
+            if (res?.id) return res.id;
+        } catch (e) {}
+        const m = raw.match(/(120363\d{12})@newsletter/) || raw.match(/(120363\d{12})/);
+        return m ? m[1] + '@newsletter' : null;
     } catch (e) {
-        return lid.split("@")[0];
-    }
-}
-
-// NEW FUNCTION: Phone number se LID nikalne ke liye
-async function phoneToLid(conn, pn) {
-    try {
-        // Number se saare extra characters (+, -, spaces) khatam karne ke liye
-        const cleanNumber = pn.replace(/[^0-9]/g, '');
-        const formattedPn = `${cleanNumber}@s.whatsapp.net`;
-        
-        const lid = await conn.signalRepository.lidMapping.getLIDForPN(formattedPn);
-        if (lid) {
-            return lid;
-        }
         return null;
-    } catch (e) {
-        return null;
     }
 }
 
-// cleanPn
-function cleanPN(pn) {
-    return pn.split(":")[0];
-}
-
-// EXISTING ID COMMAND - DO NOT MODIFY
 cmd({
-    pattern: "id",
-    alias: ["chatid", "jid", "gjid", "channelid", "newsletter", "cid"],  
-    desc: "Get various IDs (chat, user, group, or channel)",
-    react: "⚡",
-    category: "utility",
-    filename: __filename,
-}, async (conn, mek, m, { 
-    from, isGroup, reply, sender, fromMe, botNumber2
+  pattern: "cid",
+  alias: ["newsletter", "id"],
+  react: "📡",
+  desc: "Get WhatsApp Channel info from link",
+  category: "whatsapp",
+  filename: __filename
+}, async (conn, mek, m, {
+  from,
+  args,
+  q,
+  reply
 }) => {
-    try {
-        // Check if user is asking for channel ID
-        if (m.text && m.text.includes('whatsapp.com/channel/')) {
-            const match = m.text.match(/whatsapp\.com\/channel\/([\w-]+)/);
-            if (!match) return reply("⚠️ *Invalid channel link format.*\n\nMake sure it looks like:\nhttps://whatsapp.com/channel/xxxxxxxxx");
+  try {
+    if (!q) return reply("❎ Please provide a WhatsApp Channel link.\n\n*Example:* .cinfo https://whatsapp.com/channel/123456789");
 
-            const inviteId = match[1];
-            let metadata;
-            
-            try {
-                metadata = await conn.newsletterMetadata("invite", inviteId);
-            } catch (e) {
-                return reply("❌ Failed to fetch channel metadata. Make sure the link is correct.");
-            }
+    const match = q.match(/whatsapp\.com\/channel\/([\w-]+)/);
+    if (!match) return reply("⚠️ *Invalid channel link format.*\n\nMake sure it looks like:\nhttps://whatsapp.com/channel/xxxxxxxxx");
 
-            if (!metadata || !metadata.id) return reply("❌ Channel not found or inaccessible.");
+    const inviteId = match[1];
 
-            return reply(`> ${metadata.id}`);
-        }
+    const channelJid = await resolveChannelJid(conn, inviteId);
+    if (!channelJid) return reply("❌ Channel not found or inaccessible.");
 
-        if (isGroup) {
-            // Get group JID only (no LID)
-            const groupJID = from.includes('@g.us') ? from : `${from}@g.us`;
-            return reply(`> *Group JID:* ${groupJID}`);
-            
-        } else {
-            // Private chat (Inbox) - show s.whatsapp.net format
-            if (fromMe) {
-                // Owner in inbox - show bot's s.whatsapp.net
-                const botPN = botNumber2.split('@')[0];
-                return reply(`> *Your ID:* ${botPN}@s.whatsapp.net`);
-            } else {
-                // Others in inbox - convert LID to s.whatsapp.net
-                let senderPN = sender.split('@')[0];
-                
-                if (sender.includes('@lid')) {
-                    senderPN = await lidToPhone(conn, sender);
-                }
-                
-                // Format as s.whatsapp.net only
-                return reply(`> *Your ID:* ${senderPN}@s.whatsapp.net`);
-            }
-        }
+    // Sirf newsletter ID — kuch aur nahi. Na table, na naam,
+    // na followers, na date, na image, na ek dot tak.
+    return reply(channelJid);
 
-    } catch (e) {
-        console.error("ID Command Error:", e);
-        return reply(`⚠️ Error: ${e.message}`);
-    }
-});
-
-// NEW COMMAND: Get @lid directly or from phone number
-cmd({
-    pattern: "getlid",
-    alias: ["lidonly", "lid", "mylid"],  
-    desc: "Get your LID (@lid) directly or by phone number",
-    react: "🆔",
-    category: "utility",
-    filename: __filename,
-}, async (conn, mek, m, { 
-    from, isGroup, reply, sender, fromMe, botNumber2, mentionUser, q
-}) => {
-    try {
-        // 1. Agar user ne command ke sath number type kiya ho (e.g., .lid 923259158***)
-        if (q && q.trim() !== '') {
-            const targetNumber = q.trim();
-            const fetchedLid = await phoneToLid(conn, targetNumber);
-            
-            if (fetchedLid) {
-                return reply(`> *Phone:* ${targetNumber}\n> *LID:* ${fetchedLid}`);
-            } else {
-                return reply(`❌ Is number ki LID database me nahi mili ya number galat hai.`);
-            }
-        }
-
-        // 2. Check if mentioning someone to get their LID
-        const _mentionedUser = mentionUser ? mentionUser[0] : null;
-        
-        if (_mentionedUser) {
-            if (_mentionedUser.includes('@lid')) {
-                return reply(`> *User LID:* ${_mentionedUser}`);
-            } else {
-                // Agar mentioned user ka JID number format me hai, to use LID me convert karne ki koshish karein
-                const fetchedLid = await phoneToLid(conn, _mentionedUser.split('@')[0]);
-                if (fetchedLid) {
-                    return reply(`> *User LID:* ${fetchedLid}`);
-                }
-                return reply(`⚠️ Mentioned user is not in LID format.`);
-            }
-        }
-        
-        // 3. Agar simple bina kisi argument ke command lagayi ho
-        if (isGroup) {
-            // In group - show sender's LID
-            if (sender.includes('@lid')) {
-                return reply(`> *Your LID:* ${sender}`);
-            } else {
-                return reply(`⚠️ You don't have a LID format in this chat.`);
-            }
-        } else {
-            // Private chat
-            if (fromMe) {
-                // Bot owner in private chat
-                if (botNumber2.includes('@lid')) {
-                    return reply(`> *Bot LID:* ${botNumber2}`);
-                } else {
-                    return reply(`> *Bot Number:* ${botNumber2}`);
-                }
-            } else {
-                // Other user in private chat
-                if (sender.includes('@lid')) {
-                    return reply(`> *Your LID:* ${sender}`);
-                } else {
-                    return reply(`⚠️ You don't have a LID format. Your current ID: ${sender}`);
-                }
-            }
-        }
-
-    } catch (e) {
-        console.error("GetLID Command Error:", e);
-        return reply(`⚠️ Error: ${e.message}`);
-    }
+  } catch (error) {
+    console.error("❌ Error in .cinfo plugin:", error);
+    reply("⚠️ An unexpected error occurred.");
+  }
 });
