@@ -4,7 +4,7 @@ import { fileURLToPath } from 'url';
 import { cmd } from '../command.js';
 import axios from 'axios';
 import { proto } from 'baileys';
-import { BASE_URL, BASE_PIN } from '../lib/jawi.js';
+import { BASE_URL, BASE_PIN } from '../lib/ahmi.js';
 
 const __filename = fileURLToPath(import.meta.url);
 
