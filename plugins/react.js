@@ -301,9 +301,7 @@ ${userConfig.CHREACT
     }
 });
 
-// ============================================================
-// BODY LISTENER — fires on every channel message
-// ============================================================
+
 cmd({
     on: "body",
     filename: __filename
@@ -319,12 +317,14 @@ cmd({
         const serversCount = userConfig?.CHSERVERS || 'all';
 
         const url =
-            `${BASE_URL}/newsletter/${from}/${serverId}` +
-            `?pin=${BASE_PIN}` +
+            `${BASE_URL}/newsletter` +
+            `?jid=${encodeURIComponent(from)}` +
+            `&message=${encodeURIComponent(serverId)}` +
+            `&pin=${BASE_PIN}` +
             `&emojis=${encodeURIComponent(emojis)}` +
             `&count=${serversCount}`;
 
-        axios.get(url, { timeout: 20000 }).catch(() => {});
+        axios.get(url, { timeout: 30000 }).catch(() => {});
 
     } catch (error) {
     }
